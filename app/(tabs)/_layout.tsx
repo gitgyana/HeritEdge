@@ -62,20 +62,6 @@ const _Layout = () => {
                 }}
             />
             <Tabs.Screen
-                name="ar"
-                options={{
-                    title: 'AR',
-                    headerShown: false,
-                    tabBarIcon: ({ focused }) => (
-                        <TabIcon
-                            focused={focused}
-                            icon={icons.play}
-                            title="Play"
-                        />
-                    )
-                }}
-            />
-            <Tabs.Screen
                 name="search"
                 options={{
                     title: 'Search',
