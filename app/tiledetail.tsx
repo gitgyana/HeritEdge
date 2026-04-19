@@ -1,4 +1,5 @@
-import React, {useState, useEffect, useCallback} from "react";
+// app/tiledetail.tsx
+import React, { useState, useEffect } from "react";
 import {
     View,
     Text,
@@ -8,100 +9,76 @@ import {
     TouchableOpacity,
     Share,
     Alert,
+    Linking,
 } from "react-native";
-import {useLocalSearchParams, useRouter} from "expo-router";
-import {SafeAreaView} from "react-native-safe-area-context";
-import {toggleSaveItem, getSavedItems} from "./(tabs)/saved";
-
-const WIKIPEDIA_API = "https://en.wikipedia.org/api/rest_v1/page/summary/";
-const UNSPLASH_ACCESS_KEY = "JQeowkYC7vfsknFf0ZhHmTfjdYQbP4y_nPZcYROeKw8";
-
-type DetailData = {
-    title: string;
-    extract: string;
-    thumbnail?: { source: string };
-    content_urls?: { desktop?: { page?: string } };
-};
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { fetchPlaceDetail, fetchSaved, toggleSaved, PlaceDetail, ItemType } from "@/lib/api";
 
 const GENERIC_IMAGES: Record<string, string> = {
-    site: "https://images.unsplash.com/photo-1505731137084-3ec07b6cf67d?w=800",
-    food: "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=800",
-    artisan: "https://images.unsplash.com/photo-1603808033192-0825b0b1b7e2?w=800",
+    site:    "https://images.unsplash.com/photo-1524492412937-b28074a5d7da?w=800",
+    food:    "https://images.unsplash.com/photo-1567337710282-00832b415979?w=800",
+    artisan: "https://images.unsplash.com/photo-1609619385002-f40f1df9b7eb?w=800",
 };
 
 export default function TileDetail() {
-    const {type, name, image} = useLocalSearchParams<{
-        type: string;
-        name: string;
-        image?: string;
+    const { type, name, image, lat, lon } = useLocalSearchParams<{
+        type: string; name: string; image?: string; lat?: string; lon?: string;
     }>();
     const router = useRouter();
 
-    const [detail, setDetail] = useState<DetailData | null>(null);
-    const [displayImage, setDisplayImage] = useState<string>(
-        image ? decodeURIComponent(image) : GENERIC_IMAGES[type ?? "site"] ?? GENERIC_IMAGES.site
-    );
-    const [loading, setLoading] = useState(true);
-    const [error, setError] = useState<string | null>(null);
-    const [isSaved, setIsSaved] = useState(false);
+    const decodedName   = name  ? decodeURIComponent(name)  : "";
+    const decodedImage  = image ? decodeURIComponent(image) : "";
+    const itemId        = `${type}-${decodedName}`.toLowerCase().replace(/\s+/g, "-");
+    const canonicalType = ((type?.charAt(0).toUpperCase() ?? "") + (type?.slice(1) ?? "")) as ItemType;
+
+    const [detail, setDetail]           = useState<PlaceDetail | null>(null);
+    const [displayImage, setDisplayImage] = useState(decodedImage || GENERIC_IMAGES[type ?? "site"] || GENERIC_IMAGES.site);
+    const [loading, setLoading]         = useState(true);
+    const [isSaved, setIsSaved]         = useState(false);
     const [savingLoading, setSavingLoading] = useState(false);
 
-    const decodedName = name ? decodeURIComponent(name) : "";
-    const itemId = `${type}-${decodedName}`.toLowerCase().replace(/\s+/g, "-");
-
+    // Check saved status
     useEffect(() => {
-        getSavedItems().then((items) => {
-            setIsSaved(items.some((i) => i.id === itemId));
-        });
+        fetchSaved()
+            .then((items) => setIsSaved(items.some((i) => i.item_id === itemId)))
+            .catch(() => {});
     }, [itemId]);
 
+    // Fetch detail from backend (Wikipedia + Unsplash)
     useEffect(() => {
-        const fetchDetail = async () => {
-            setLoading(true);
-            setError(null);
-            try {
-                const searchName = decodedName.replace(/\s+/g, "_");
-                const resp = await fetch(`${WIKIPEDIA_API}${encodeURIComponent(searchName)}`);
-                if (!resp.ok) throw new Error("Not found");
-                const data: DetailData = await resp.json();
-                setDetail(data);
-                if (data.thumbnail?.source) {
-                    setDisplayImage(data.thumbnail.source);
-                } else if (!image) {
-                    // fallback to Unsplash
-                    const unsplashResp = await fetch(
-                        `https://api.unsplash.com/search/photos?query=${encodeURIComponent(decodedName)}&per_page=1&client_id=${UNSPLASH_ACCESS_KEY}`
-                    );
-                    const unsplashData = await unsplashResp.json();
-                    if (unsplashData.results?.[0]?.urls?.regular) {
-                        setDisplayImage(unsplashData.results[0].urls.regular);
-                    }
-                }
-            } catch {
+        if (!decodedName) return;
+        setLoading(true);
+        fetchPlaceDetail(decodedName)
+            .then((d) => {
+                setDetail(d);
+                if (d.image) setDisplayImage(d.image);
+            })
+            .catch(() => {
                 setDetail({
-                    title: decodedName,
-                    extract: `${decodedName} is a notable ${type ?? "place"} in Bhubaneswar, Odisha. Known for its cultural significance and heritage value.`,
+                    name: decodedName,
+                    extract: `${decodedName} is a notable ${type ?? "place"} in Bhubaneswar, Odisha, celebrated for its cultural significance and heritage.`,
+                    wiki_url: "",
+                    image: displayImage,
                 });
-            } finally {
-                setLoading(false);
-            }
-        };
-
-        if (decodedName) fetchDetail();
-    }, [decodedName, type]);
+            })
+            .finally(() => setLoading(false));
+    }, [decodedName]);
 
     const handleSave = async () => {
         setSavingLoading(true);
         try {
-            const saved = await toggleSaveItem({
-                id: itemId,
-                type: (type?.charAt(0).toUpperCase() + type!.slice(1)) as "Site" | "Food" | "Artisan",
-                name: decodedName,
-                image: displayImage,
+            const saved = await toggleSaved({
+                item_id:   itemId,
+                item_type: canonicalType,
+                name:      decodedName,
+                image_url: displayImage,
+                lat:       lat ? parseFloat(lat) : undefined,
+                lon:       lon ? parseFloat(lon) : undefined,
             });
             setIsSaved(saved);
         } catch {
-            Alert.alert("Error", "Could not save item");
+            Alert.alert("Error", "Could not save item. Is the backend running?");
         } finally {
             setSavingLoading(false);
         }
@@ -112,26 +89,26 @@ export default function TileDetail() {
             await Share.share({
                 message: `Check out ${decodedName} on HeritEdge — a cultural gem in Bhubaneswar!`,
             });
-        } catch { /* ignore */
-        }
+        } catch { /* ignore */ }
     };
 
     return (
         <SafeAreaView className="flex-1 bg-white">
             <ScrollView
                 className="flex-1"
-                contentContainerStyle={{paddingBottom: 40}}
+                contentContainerStyle={{ paddingBottom: 40 }}
                 showsVerticalScrollIndicator={false}
             >
                 {/* Hero Image */}
-                <View className="relative">
+                <View style={{ position: "relative" }}>
                     <Image
-                        source={{uri: displayImage}}
-                        style={{width: "100%", height: 280}}
+                        source={{ uri: displayImage }}
+                        style={{ width: "100%", height: 280 }}
                         resizeMode="cover"
                         onError={() => setDisplayImage(GENERIC_IMAGES[type ?? "site"] ?? GENERIC_IMAGES.site)}
                     />
-                    {/* Back button */}
+
+                    {/* Back */}
                     <TouchableOpacity
                         onPress={() => router.back()}
                         className="absolute top-4 left-4 bg-black/40 rounded-full px-3 py-2"
@@ -139,8 +116,8 @@ export default function TileDetail() {
                         <Text className="text-white font-semibold">← Back</Text>
                     </TouchableOpacity>
 
-                    {/* Save + Share buttons */}
-                    <View className="absolute top-4 right-4 flex-row gap-2">
+                    {/* Share + Save */}
+                    <View className="absolute top-4 right-4 flex-row" style={{ gap: 8 }}>
                         <TouchableOpacity
                             onPress={handleShare}
                             className="bg-black/40 rounded-full px-3 py-2"
@@ -151,9 +128,12 @@ export default function TileDetail() {
                             onPress={handleSave}
                             disabled={savingLoading}
                             className="rounded-full px-3 py-2"
-                            style={{backgroundColor: isSaved ? "#4F46E5" : "rgba(0,0,0,0.4)"}}
+                            style={{ backgroundColor: isSaved ? "#4F46E5" : "rgba(0,0,0,0.4)" }}
                         >
-                            <Text className="text-white">{isSaved ? "✓ Saved" : "Save"}</Text>
+                            {savingLoading
+                                ? <ActivityIndicator color="#fff" size="small" />
+                                : <Text className="text-white">{isSaved ? "✓ Saved" : "Save"}</Text>
+                            }
                         </TouchableOpacity>
                     </View>
 
@@ -174,33 +154,27 @@ export default function TileDetail() {
 
                 <View className="px-5 pt-5">
                     {loading ? (
-                        <ActivityIndicator size="large" color="#4F46E5" className="mt-10"/>
+                        <ActivityIndicator size="large" color="#4F46E5" style={{ marginTop: 40 }} />
                     ) : (
                         <>
                             <Text className="text-2xl font-bold text-gray-900 mb-3">
-                                {detail?.title ?? decodedName}
+                                {detail?.name ?? decodedName}
                             </Text>
                             <Text className="text-gray-700 text-base leading-relaxed">
                                 {detail?.extract ?? "No description available."}
                             </Text>
 
-                            {detail?.content_urls?.desktop?.page && (
+                            {detail?.wiki_url ? (
                                 <TouchableOpacity
-                                    className="mt-5 bg-indigo-50 rounded-xl px-4 py-3 flex-row items-center"
-                                    onPress={() => {
-                                        const url = detail.content_urls?.desktop?.page;
-                                        if (url) {
-                                            import("react-native").then(({Linking}) => Linking.openURL(url));
-                                        }
-                                    }}
+                                    className="mt-5 bg-indigo-50 rounded-xl px-4 py-3"
+                                    onPress={() => Linking.openURL(detail.wiki_url)}
                                 >
                                     <Text className="text-indigo-700 font-semibold">
                                         Read more on Wikipedia →
                                     </Text>
                                 </TouchableOpacity>
-                            )}
+                            ) : null}
 
-                            {/* Nearby suggestion */}
                             <View className="mt-6 bg-gray-50 rounded-2xl p-4">
                                 <Text className="text-base font-semibold text-gray-800 mb-1">
                                     Explore More in Bhubaneswar
